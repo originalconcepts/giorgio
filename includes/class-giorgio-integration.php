@@ -637,16 +637,25 @@ class OC_StoreOS_Integration {
      * open for the legacy order routes). Otherwise anyone could subscribe / unsubscribe customers by phone.
      */
     public function rest_check_incoming_auth_strict( $request ) {
-        $options  = $this->get_options();
-        $expected = isset( $options['incoming_api_token'] ) ? (string) $options['incoming_api_token'] : '';
-        if ( '' === $expected ) {
+        $options = $this->get_options();
+        // Accepted: the incoming token, or the plugin's API token - the key this store already shares with Giorgio
+        // (Giorgio's Site.InternalApiKey), so consent sync works with no extra setup (1.14.1).
+        $accepted = array_filter( array(
+            isset( $options['incoming_api_token'] ) ? (string) $options['incoming_api_token'] : '',
+            isset( $options['api_token'] ) ? (string) $options['api_token'] : '',
+        ), static function ( $t ) { return '' !== trim( $t ); } );
+        if ( empty( $accepted ) ) {
             return new WP_Error( 'oc_storeos_incoming_token_not_configured', 'Incoming token is not configured on this site.', array( 'status' => 401 ) );
         }
         $presented = $this->get_presented_incoming_token( $request );
-        if ( '' === $presented || ! hash_equals( $expected, $presented ) ) {
-            return new WP_Error( 'oc_storeos_incoming_unauthorized', 'Unauthorized.', array( 'status' => 401 ) );
+        if ( '' !== $presented ) {
+            foreach ( $accepted as $expected ) {
+                if ( hash_equals( trim( $expected ), $presented ) ) {
+                    return true;
+                }
+            }
         }
-        return true;
+        return new WP_Error( 'oc_storeos_incoming_unauthorized', 'Unauthorized.', array( 'status' => 401 ) );
     }
 
     public function rest_check_incoming_auth( $request ) {
@@ -3155,6 +3164,13 @@ class OC_StoreOS_Integration {
         add_settings_section( 'oc_giorgio_conn_advanced', __( 'מתקדם', 'oc-storeos-integration' ), '__return_false', 'oc-giorgio-connection' );
         add_settings_section( 'oc_giorgio_orders', '', '__return_false', 'oc-giorgio-orders' );
         add_settings_section( 'oc_giorgio_orders_fee', __( 'תוספת עגלה', 'oc-storeos-integration' ), '__return_false', 'oc-giorgio-orders' );
+
+        // Marketing consent sync with Giorgio (1.14.1): its own option, same form / Save button.
+        register_setting( self::OPTION_GROUP, self::OPTION_CONSENT_PUSH, array(
+            'sanitize_callback' => static function ( $v ) { return 'no' === $v ? 'no' : 'yes'; },
+        ) );
+        add_settings_section( 'oc_giorgio_orders_consent', __( 'הסכמה לדיוור', 'oc-storeos-integration' ), '__return_false', 'oc-giorgio-orders' );
+        add_settings_field( 'oc_storeos_consent_push', __( 'סנכרון הסכמה לדיוור עם Giorgio', 'oc-storeos-integration' ), array( $this, 'render_field_consent_push' ), 'oc-giorgio-orders', 'oc_giorgio_orders_consent' );
 
         add_settings_field(
             'api_base_url',
@@ -5810,15 +5826,33 @@ class OC_StoreOS_Integration {
      *  Site → Giorgio: the theme fires deliz_marketing_consent_changed( $user_id, $channel, $value, $source )
      *    whenever a customer subscribes / unsubscribes (checkout, account page). We send the customer's current
      *    state to POST {api_base_url}/WooCommerce/CustomerConsent from WP-Cron (the customer never waits).
-     *    Off until Giorgio's endpoint exists: option oc_storeos_consent_push = 'yes' (filter oc_storeos_consent_push).
-     *  Giorgio → site: POST /wp-json/giorgio/v1/customer-consent (same incoming token as /orders).
+     *    On by default (1.14.1); switch "סנכרון הסכמה לדיוור" on the Orders tab = option oc_storeos_consent_push 'yes' / 'no'
+     *    (filter oc_storeos_consent_push).
+     *  Giorgio → site: POST /wp-json/giorgio/v1/customer-consent (the incoming token or the plugin's API token).
      * ------------------------------------------------------------------ */
+
+    const OPTION_CONSENT_PUSH = 'oc_storeos_consent_push';
+
+    public static function consent_push_enabled() {
+        return 'no' !== get_option( self::OPTION_CONSENT_PUSH, 'yes' );
+    }
+
+    public function render_field_consent_push() {
+        $name = self::OPTION_CONSENT_PUSH;
+        ?>
+        <input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="no" />
+        <label>
+            <input type="checkbox" class="oc-toggle" name="<?php echo esc_attr( $name ); ?>" value="yes" <?php checked( self::consent_push_enabled() ); ?> />
+            <?php esc_html_e( 'לקוח שמאשר או מבטל דיוור באתר - מתעדכן ב-Giorgio, ומי שמבטל ב-Giorgio - מתעדכן באתר.', 'oc-storeos-integration' ); ?>
+        </label>
+        <?php
+    }
 
     public function on_marketing_consent_changed( $user_id, $channel = '', $value = '', $source = '' ) {
         if ( 'giorgio' === $source ) {
             return; // came from Giorgio — do not echo it back
         }
-        if ( ! apply_filters( 'oc_storeos_consent_push', 'yes' === get_option( 'oc_storeos_consent_push' ), $user_id ) ) {
+        if ( ! apply_filters( 'oc_storeos_consent_push', self::consent_push_enabled(), $user_id ) ) {
             return;
         }
         $args = array( (int) $user_id, (string) $source );
