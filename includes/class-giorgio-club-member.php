@@ -2,8 +2,11 @@
 /**
  * "אני חבר מועדון" — a toggle at checkout that tells Giorgio the customer says they are a club member.
  *
- * - Off by default (setting "חבר מועדון" on the plugin's Orders tab); the toggle itself is never pre-checked.
- * - Shown under the payment methods, before the terms / newsletter boxes (woocommerce_review_order_before_submit, 10).
+ * - Off by default (setting "חבר מועדון" on the plugin's Orders tab).
+ * - The toggle starts off. A customer who turned it on finds it on at their next checkout, and one who turned it
+ *   off finds it off (user meta _giorgio_club_member_pref when logged in, else a one-year cookie) (1.14.2).
+ * - Shown under the payment methods, before the terms / newsletter boxes (woocommerce_review_order_before_submit, 10):
+ *   switch first, then the text; green when on.
  * - Checked → order meta _giorgio_club_member = yes + _giorgio_club_member_text (the text as shown at that moment).
  * - Sent to Giorgio as customer.clubMember = true and as the FIRST line of customerNotes (see
  *   OC_StoreOS_Integration::build_storeos_order_payload). The order's own notes field is not changed.
@@ -26,6 +29,9 @@ class OC_Giorgio_Club_Member {
     const META         = '_giorgio_club_member';
     const META_TEXT    = '_giorgio_club_member_text';
     const DEFAULT_TEXT = 'אני חבר מועדון';
+    const USER_PREF    = '_giorgio_club_member_pref';
+    const COOKIE       = 'oc_giorgio_club_member';
+    const RENDERED     = 'oc_giorgio_club_rendered';
 
     public function __construct() {
         add_action( 'admin_init', array( $this, 'register_settings' ), 20 );
@@ -86,7 +92,7 @@ class OC_Giorgio_Club_Member {
             <?php esc_html_e( 'הצג בקופה, מתחת לאמצעי התשלום.', 'oc-storeos-integration' ); ?>
         </label>
         <p class="description">
-            <?php esc_html_e( 'הטוגל תמיד לא מסומן, הלקוח מסמן בעצמו. כשמסומן, הטקסט נשלח ל־Giorgio בשורה הראשונה של הערות ההזמנה (customerNotes) ובשדה clubMember, ומוצג בהזמנה.', 'oc-storeos-integration' ); ?>
+            <?php esc_html_e( 'הטוגל כבוי כברירת מחדל והלקוח מדליק אותו בעצמו. לקוח שהדליק אותו יראה אותו דלוק גם בהזמנה הבאה. כשמסומן, הטקסט נשלח ל־Giorgio בשורה הראשונה של הערות ההזמנה (customerNotes) ובשדה clubMember, ומוצג בהזמנה.', 'oc-storeos-integration' ); ?>
         </p>
         <?php
     }
@@ -109,47 +115,88 @@ class OC_Giorgio_Club_Member {
 
     /**
      * Checked state across WooCommerce's AJAX refresh of the payment box (the toggle lives inside it).
-     * First render → unchecked; after that, whatever the customer last chose.
+     * null on the first render (no marker posted yet: use the remembered choice); after that, whatever the
+     * customer last chose on this page.
+     *
+     * @return bool|null
      */
     protected function posted_checked() {
         if ( ! isset( $_POST['post_data'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- read-only UI state.
-            return false;
+            return null;
         }
         $pd = array();
         parse_str( wp_unslash( $_POST['post_data'] ), $pd ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.NonceVerification.Missing
+        if ( empty( $pd[ self::RENDERED ] ) ) {
+            return null;
+        }
         return ! empty( $pd[ self::FIELD ] );
+    }
+
+    /**
+     * The customer's choice at their last checkout: user meta when logged in, else the cookie. Off when never chosen.
+     */
+    protected function remembered_checked() {
+        if ( is_user_logged_in() ) {
+            $pref = (string) get_user_meta( get_current_user_id(), self::USER_PREF, true );
+            if ( '' !== $pref ) {
+                return 'yes' === $pref;
+            }
+        }
+        return isset( $_COOKIE[ self::COOKIE ] ) && 'yes' === $_COOKIE[ self::COOKIE ]; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- compared to a literal.
     }
 
     public function render_toggle() {
         if ( ! self::is_enabled() ) {
             return;
         }
-        $s  = self::get_settings();
-        $on = $this->posted_checked();
+        $s      = self::get_settings();
+        $posted = $this->posted_checked();
+        $on     = null === $posted ? $this->remembered_checked() : $posted;
         static $css = false;
         if ( ! $css ) {
             $css = true;
+            // Scoped under #payment with !important on layout: themes style ".form-row label" as a block, which
+            // collapsed the switch to zero width (pepe, deliz-short 1.6.57).
             echo '<style id="ocg-club-css">
-.ocg-club{margin:14px 0 10px!important}
-.ocg-club label{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;border:1px solid #e6e3de;border-radius:10px;cursor:pointer;font-weight:600}
-.ocg-club input{position:absolute;opacity:0;width:1px;height:1px}
-.ocg-club__sw{position:relative;flex:0 0 46px;width:46px;height:26px;border-radius:999px;background:#d6d2cb;transition:background .2s}
-.ocg-club__sw::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .2s}
-.ocg-club input:checked+.ocg-club__sw{background:var(--color-primary,#1c1c1c)}
-.ocg-club input:checked+.ocg-club__sw::after{transform:translateX(20px)}
-.rtl .ocg-club input:checked+.ocg-club__sw::after,[dir=rtl] .ocg-club input:checked+.ocg-club__sw::after{transform:translateX(-20px)}
-.ocg-club input:focus-visible+.ocg-club__sw{outline:2px solid var(--color-primary,#1c1c1c);outline-offset:2px}
-@media (prefers-reduced-motion:reduce){.ocg-club__sw,.ocg-club__sw::after{transition:none}}
+#payment .ocg-club{margin:14px 0 10px!important;padding:0!important}
+#payment .ocg-club label.ocg-club__row{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:flex-start!important;gap:12px;margin:0!important;padding:12px 14px!important;border:1px solid #e6e3de;border-radius:10px;cursor:pointer;font-weight:600;line-height:1.3}
+#payment .ocg-club label.ocg-club__row::before,#payment .ocg-club label.ocg-club__row::after{content:none!important;display:none!important}
+#payment .ocg-club input.ocg-club__input{position:absolute!important;opacity:0!important;width:1px!important;height:1px!important;margin:0!important;pointer-events:none}
+#payment .ocg-club .ocg-club__sw{display:block!important;position:relative;flex:0 0 46px;width:46px!important;height:26px!important;margin:0!important;border-radius:999px;background:#d6d2cb;transition:background .2s}
+#payment .ocg-club .ocg-club__sw::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .2s}
+#payment .ocg-club input.ocg-club__input:checked+.ocg-club__sw{background:#1f9d55}
+#payment .ocg-club input.ocg-club__input:checked+.ocg-club__sw::after{transform:translateX(20px)}
+.rtl #payment .ocg-club input.ocg-club__input:checked+.ocg-club__sw::after,[dir=rtl] #payment .ocg-club input.ocg-club__input:checked+.ocg-club__sw::after{transform:translateX(-20px)}
+#payment .ocg-club input.ocg-club__input:focus-visible+.ocg-club__sw{outline:2px solid #1f9d55;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){#payment .ocg-club .ocg-club__sw,#payment .ocg-club .ocg-club__sw::after{transition:none}}
 </style>';
         }
-        echo '<p class="form-row ocg-club"><label><span>' . esc_html( $s['text'] ) . '</span>'
-            . '<input type="checkbox" role="switch" name="' . esc_attr( self::FIELD ) . '" id="' . esc_attr( self::FIELD ) . '" value="1"' . checked( $on, true, false ) . ' />'
-            . '<span class="ocg-club__sw" aria-hidden="true"></span></label></p>';
+        echo '<p class="form-row ocg-club">'
+            . '<input type="hidden" name="' . esc_attr( self::RENDERED ) . '" value="1" />'
+            . '<label class="ocg-club__row" for="' . esc_attr( self::FIELD ) . '">'
+            . '<input type="checkbox" class="ocg-club__input" role="switch" name="' . esc_attr( self::FIELD ) . '" id="' . esc_attr( self::FIELD ) . '" value="1"' . checked( $on, true, false ) . ' />'
+            . '<span class="ocg-club__sw" aria-hidden="true"></span>'
+            . '<span class="ocg-club__text">' . esc_html( $s['text'] ) . '</span>'
+            . '</label></p>';
     }
 
     /** @param WC_Order $order */
     public function save_on_order( $order ) {
-        if ( ! self::is_enabled() || empty( $_POST[ self::FIELD ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checked the checkout nonce.
+        if ( ! self::is_enabled() ) {
+            return;
+        }
+        $on = ! empty( $_POST[ self::FIELD ] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checked the checkout nonce.
+
+        // Remember the choice, on or off, for the customer's next checkout.
+        $uid = (int) $order->get_customer_id();
+        if ( $uid ) {
+            update_user_meta( $uid, self::USER_PREF, $on ? 'yes' : 'no' );
+        }
+        if ( function_exists( 'wc_setcookie' ) && ! headers_sent() ) {
+            wc_setcookie( self::COOKIE, $on ? 'yes' : 'no', time() + YEAR_IN_SECONDS );
+        }
+
+        if ( ! $on ) {
             return;
         }
         $s = self::get_settings();
