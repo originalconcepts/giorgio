@@ -29,6 +29,8 @@ class OC_Giorgio_Club_Member {
     const META         = '_giorgio_club_member';
     const META_TEXT    = '_giorgio_club_member_text';
     const DEFAULT_TEXT = 'אני חבר מועדון';
+    // A second line under the text, regular weight — shown at checkout only, never sent to Giorgio (George 29/11). Empty = no line.
+    const DEFAULT_NOTE = 'לאחר אישור תוקף החברות תתקבל הנחת המועדון';
     const USER_PREF    = '_giorgio_club_member_pref';
     const COOKIE       = 'oc_giorgio_club_member';
     const RENDERED     = 'oc_giorgio_club_rendered';
@@ -48,7 +50,7 @@ class OC_Giorgio_Club_Member {
 
     /* ---------- settings ---------- */
 
-    /** @return array{enabled:int,text:string} */
+    /** @return array{enabled:int,text:string,note:string} */
     public static function get_settings() {
         $raw = get_option( self::OPTION, array() );
         $raw = is_array( $raw ) ? $raw : array();
@@ -56,6 +58,8 @@ class OC_Giorgio_Club_Member {
         return array(
             'enabled' => ! empty( $raw['enabled'] ) ? 1 : 0,
             'text'    => '' !== $text ? $text : self::DEFAULT_TEXT,
+            // Never saved yet = the default; saved empty = no second line.
+            'note'    => array_key_exists( 'note', $raw ) ? trim( (string) $raw['note'] ) : self::DEFAULT_NOTE,
         );
     }
 
@@ -71,14 +75,17 @@ class OC_Giorgio_Club_Member {
         add_settings_section( 'oc_giorgio_orders_club', __( 'חבר מועדון', 'oc-storeos-integration' ), '__return_false', 'oc-giorgio-orders' );
         add_settings_field( 'oc_giorgio_club_enabled', __( 'טוגל "חבר מועדון" בקופה', 'oc-storeos-integration' ), array( $this, 'render_field_enabled' ), 'oc-giorgio-orders', 'oc_giorgio_orders_club' );
         add_settings_field( 'oc_giorgio_club_text', __( 'הטקסט', 'oc-storeos-integration' ), array( $this, 'render_field_text' ), 'oc-giorgio-orders', 'oc_giorgio_orders_club' );
+        add_settings_field( 'oc_giorgio_club_note', __( 'שורת הסבר', 'oc-storeos-integration' ), array( $this, 'render_field_note' ), 'oc-giorgio-orders', 'oc_giorgio_orders_club' );
     }
 
     public function sanitize( $input ) {
         $input = is_array( $input ) ? $input : array();
         $text  = isset( $input['text'] ) ? sanitize_text_field( wp_unslash( $input['text'] ) ) : '';
+        $note  = isset( $input['note'] ) ? sanitize_text_field( wp_unslash( $input['note'] ) ) : self::DEFAULT_NOTE;
         return array(
             'enabled' => ( isset( $input['enabled'] ) && '1' === (string) $input['enabled'] ) ? 1 : 0,
             'text'    => '' !== trim( $text ) ? $text : self::DEFAULT_TEXT,
+            'note'    => trim( $note ),
         );
     }
 
@@ -102,6 +109,14 @@ class OC_Giorgio_Club_Member {
         ?>
         <input type="text" class="regular-text" name="<?php echo esc_attr( self::OPTION ); ?>[text]" value="<?php echo esc_attr( $s['text'] ); ?>" />
         <p class="description"><?php esc_html_e( 'מוצג ליד הטוגל, ונשלח כמו שהוא.', 'oc-storeos-integration' ); ?></p>
+        <?php
+    }
+
+    public function render_field_note() {
+        $s = self::get_settings();
+        ?>
+        <input type="text" class="large-text" name="<?php echo esc_attr( self::OPTION ); ?>[note]" value="<?php echo esc_attr( $s['note'] ); ?>" />
+        <p class="description"><?php esc_html_e( 'שורה שנייה מתחת לטקסט, במשקל רגיל. מוצגת ללקוח בלבד ולא נשלחת ל־Giorgio. ריק = בלי שורה.', 'oc-storeos-integration' ); ?></p>
         <?php
     }
 
@@ -167,6 +182,8 @@ class OC_Giorgio_Club_Member {
 #payment .ocg-club input.ocg-club__input:checked+.ocg-club__sw{background:#1f9d55}
 #payment .ocg-club input.ocg-club__input:checked+.ocg-club__sw::after{transform:translateX(20px)}
 .rtl #payment .ocg-club input.ocg-club__input:checked+.ocg-club__sw::after,[dir=rtl] #payment .ocg-club input.ocg-club__input:checked+.ocg-club__sw::after{transform:translateX(-20px)}
+#payment .ocg-club .ocg-club__text{display:block}
+#payment .ocg-club .ocg-club__note{display:block;font-weight:400;margin-top:3px}
 #payment .ocg-club input.ocg-club__input:focus-visible+.ocg-club__sw{outline:2px solid #1f9d55;outline-offset:2px}
 @media (prefers-reduced-motion:reduce){#payment .ocg-club .ocg-club__sw,#payment .ocg-club .ocg-club__sw::after{transition:none}}
 </style>';
@@ -176,7 +193,9 @@ class OC_Giorgio_Club_Member {
             . '<label class="ocg-club__row" for="' . esc_attr( self::FIELD ) . '">'
             . '<input type="checkbox" class="ocg-club__input" role="switch" name="' . esc_attr( self::FIELD ) . '" id="' . esc_attr( self::FIELD ) . '" value="1"' . checked( $on, true, false ) . ' />'
             . '<span class="ocg-club__sw" aria-hidden="true"></span>'
-            . '<span class="ocg-club__text">' . esc_html( $s['text'] ) . '</span>'
+            . '<span class="ocg-club__text">' . esc_html( $s['text'] )
+            . ( '' !== $s['note'] ? '<span class="ocg-club__note">' . esc_html( $s['note'] ) . '</span>' : '' )
+            . '</span>'
             . '</label></p>';
     }
 
