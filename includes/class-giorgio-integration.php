@@ -6234,6 +6234,8 @@ class OC_StoreOS_Integration {
         $payload = array(
             'externalOrderId' => (int) $order_id,
             'orderNumber'     => $order_number,
+            // Token of the Giorgio SMS link the customer came from (1.15.0) - Giorgio's exact marketing attribution; null otherwise.
+            'marketingToken'  => class_exists( 'OC_Giorgio_SMS_Attribution' ) ? OC_Giorgio_SMS_Attribution::order_token( $order ) : null,
             'source'          => $this->detect_order_source( $order ),
             'siteId'          => ! empty( $options['site_id'] ) ? (string) $options['site_id'] : null,
             'status'          => $external_status,
