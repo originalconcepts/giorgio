@@ -841,7 +841,11 @@ class OC_Giorgio_ED_Product_REST {
 
         if ( array_key_exists( 'display_price_per_fixed_unit_label', $params ) ) {
             $label_key = sanitize_key( wp_unslash( (string) $params['display_price_per_fixed_unit_label'] ) );
-            if ( ! isset( $opts[ $label_key ] ) ) {
+            if ( '' === $label_key ) {
+                // Empty label = no "sold by" label (1.15.1): the site shows the weight. Giorgio sends it when a by-unit
+                // product has no label, so a label set earlier is cleared instead of rejecting the request.
+                delete_post_meta( $product_id, '_ocwsu_display_price_per_fixed_unit_label' );
+            } elseif ( ! isset( $opts[ $label_key ] ) ) {
                 return new WP_Error(
                     'ed_rest_invalid_label',
                     sprintf(
@@ -850,8 +854,9 @@ class OC_Giorgio_ED_Product_REST {
                     ),
                     array( 'status' => 400 )
                 );
+            } else {
+                update_post_meta( $product_id, '_ocwsu_display_price_per_fixed_unit_label', $label_key );
             }
-            update_post_meta( $product_id, '_ocwsu_display_price_per_fixed_unit_label', $label_key );
         }
 
         $response = $this->ocwsu_fixed_unit_price_display_response( $product_id );
